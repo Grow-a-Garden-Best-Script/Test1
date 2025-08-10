@@ -1,0 +1,418 @@
+-- Improved Grow-A-Garden — Full-center visual (Open Source)
+-- Executor-friendly (CoreGui -> PlayerGui fallback). Mobile & PC compatible.
+-- Toggle LOW_PERF to true to reduce particles, tick rates, and sizes.
+-- Author: open-source — edit freely.
+
+local LOW_PERF = false -- set true on weak phones (reduces particle spawn, lowers heartbeat frequency)
+local SAFE_NAME = "GAG_Visual_OpenSource_v2"
+
+local success, err = pcall(function()
+	-- Services
+	local Players = game:GetService("Players")
+	local TweenService = game:GetService("TweenService")
+	local RunService = game:GetService("RunService")
+	local CoreGui = game:GetService("CoreGui")
+
+	local player = Players.LocalPlayer
+	-- helper to wait for PlayerGui if necessary
+	local function getPlayerGui()
+		if player then
+			return player:FindFirstChild("PlayerGui") or player:WaitForChild("PlayerGui")
+		end
+		-- fallback: if LocalPlayer not available (rare in some exploit contexts),
+		-- use a new ScreenGui parented to CoreGui directly.
+		return nil
+	end
+
+	-- Create ScreenGui with fallback parenting
+	local function createScreenGui()
+		-- remove existing if present in CoreGui or PlayerGui
+		for _, container in ipairs({CoreGui, getPlayerGui()}) do
+			if container then
+				local old = container:FindFirstChild(SAFE_NAME)
+				if old then
+					pcall(function() old:Destroy() end)
+				end
+			end
+		end
+
+		local sg = Instance.new("ScreenGui")
+		sg.Name = SAFE_NAME
+		sg.ResetOnSpawn = false
+
+		-- try CoreGui first (some executors allow), else PlayerGui
+		local parentSet = false
+		pcall(function() sg.Parent = CoreGui; parentSet = true end)
+		if not parentSet then
+			local pg = getPlayerGui()
+			if not pg then
+				-- If PlayerGui unreachable, force parent to CoreGui anyway
+				sg.Parent = CoreGui
+			else
+				sg.Parent = pg
+			end
+		end
+
+		return sg
+	end
+
+	local screenGui = createScreenGui()
+
+	-- If something goes weird, bail
+	if not screenGui or not screenGui.Parent then
+		warn("[GAG] Unable to parent ScreenGui.")
+		return
+	end
+
+	-- UTILS
+	local function new(class, props)
+		local obj = Instance.new(class)
+		if props then
+			for k,v in pairs(props) do
+				obj[k] = v
+			end
+		end
+		return obj
+	end
+
+	-- Root background (center-screen layout)
+	local bg = new("Frame", {
+		Name = "Background",
+		Size = UDim2.new(1,0,1,0),
+		Position = UDim2.new(0,0,0,0),
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		Parent = screenGui,
+	})
+
+	local bgGrad = new("UIGradient", {Parent = bg})
+	bgGrad.Rotation = 90
+	bgGrad.Color = ColorSequence.new{
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(14, 20, 30)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 72, 52)),
+	}
+
+	-- central container (keeps alignment across aspect ratios)
+	local container = new("Frame", {
+		Name = "Container",
+		Size = UDim2.new(0.6,0,0.6,0),
+		Position = UDim2.new(0.5,0,0.5,0),
+		AnchorPoint = Vector2.new(0.5,0.5),
+		BackgroundTransparency = 1,
+		Parent = bg
+	})
+
+	-- soft vignette image (if asset blocked, it's okay)
+	local vignette = new("ImageLabel", {
+		Name = "Vignette",
+		Size = UDim2.new(1.8,0,1.8,0),
+		Position = UDim2.new(0.5,0,0.5,0),
+		AnchorPoint = Vector2.new(0.5,0.5),
+		BackgroundTransparency = 1,
+		Image = "rbxassetid://6031075938", -- soft vignette
+		ImageTransparency = 0.85,
+		Parent = bg
+	})
+
+	-- decorative glow behind plant
+	local glow = new("ImageLabel", {
+		Name = "Glow",
+		Size = UDim2.new(0.9,0,0.9,0),
+		Position = UDim2.new(0.5,0,0.46,0),
+		AnchorPoint = Vector2.new(0.5,0.5),
+		BackgroundTransparency = 1,
+		Image = "rbxassetid://7032318653", -- radial gradient
+		ImageTransparency = 0.6,
+		Parent = container
+	})
+
+	-- ground band (subtle)
+	local ground = new("Frame", {
+		Name = "Ground",
+		Size = UDim2.new(1,0,0.28,0),
+		Position = UDim2.new(0.5,0,0.86,0),
+		AnchorPoint = Vector2.new(0.5,1),
+		BackgroundTransparency = 0,
+		Parent = container,
+	})
+	local groundGrad = new("UIGradient", {Parent = ground})
+	groundGrad.Rotation = 90
+	groundGrad.Color = ColorSequence.new{
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(42, 78, 58)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 36, 26)),
+	}
+
+	-- pot base (center-bottom)
+	local pot = new("Frame", {
+		Name = "Pot",
+		Size = UDim2.new(0, 280, 0, 160),
+		Position = UDim2.new(0.5,0,1, -22),
+		AnchorPoint = Vector2.new(0.5,1),
+		BackgroundColor3 = Color3.fromRGB(110,65,35),
+		BorderSizePixel = 0,
+		Parent = ground,
+	})
+	new("UICorner", {Parent = pot, CornerRadius = UDim.new(0,20)})
+	local potStroke = new("UIStroke", {Parent = pot, Thickness = 2, Transparency = 0.6})
+
+	-- pot rim
+	local rim = new("Frame", {
+		Name = "Rim",
+		Size = UDim2.new(1.1,0,0,34),
+		Position = UDim2.new(0.5,0,0, -16),
+		AnchorPoint = Vector2.new(0.5,0),
+		BackgroundColor3 = Color3.fromRGB(138,90,50),
+		BorderSizePixel = 0,
+		Parent = pot
+	})
+	new("UICorner", {Parent = rim, CornerRadius = UDim.new(0,16)})
+
+	-- soil
+	local soil = new("Frame", {
+		Name = "Soil",
+		Size = UDim2.new(0,220,0,36),
+		Position = UDim2.new(0.5,0,0,6),
+		AnchorPoint = Vector2.new(0.5,0),
+		BackgroundColor3 = Color3.fromRGB(41,32,26),
+		BorderSizePixel = 0,
+		Parent = pot
+	})
+	new("UICorner", {Parent = soil, CornerRadius = UDim.new(1,0)})
+
+	-- plant holder (invisible)
+	local plant = new("Frame", {
+		Name = "Plant",
+		Size = UDim2.new(1,0,1,0),
+		Position = UDim2.new(0.5,0,0.5, -12),
+		AnchorPoint = Vector2.new(0.5,1),
+		BackgroundTransparency = 1,
+		Parent = pot
+	})
+
+	-- leaf image id (public silhouette). Replace if you have your own asset id.
+	local LEAF_ASSET = "rbxassetid://6023426914"
+
+	-- function to create a leaf UI element
+	local function makeLeaf(opts)
+		local leaf = new("ImageLabel", {
+			Name = opts.name or "Leaf",
+			Size = opts.size or UDim2.new(0, 120, 0, 60),
+			Position = opts.pos or UDim2.new(0.5,0,0.5,0),
+			AnchorPoint = opts.anchor or Vector2.new(0.5,1),
+			Rotation = opts.rot or 0,
+			BackgroundTransparency = 1,
+			Image = opts.image or LEAF_ASSET,
+			ImageTransparency = opts.transparency or 0,
+			Parent = plant,
+		})
+		-- optional shadow for depth
+		local shadow = new("ImageLabel", {
+			Name = "Shadow",
+			Size = UDim2.new(0.92,0,0.92,0),
+			Position = UDim2.new(0.5,0,0.5,6),
+			AnchorPoint = Vector2.new(0.5,0.5),
+			BackgroundTransparency = 1,
+			Image = leaf.Image,
+			ImageColor3 = Color3.fromRGB(10,10,10),
+			ImageTransparency = 0.88,
+			Parent = leaf,
+		})
+		return leaf
+	end
+
+	-- create multiple leaves (start very small)
+	local leaves = {
+		makeLeaf{ name="L1", pos = UDim2.new(0.5, -70, 0.52, 0), size = UDim2.new(0, 10, 0, 6), rot = -30 },
+		makeLeaf{ name="L2", pos = UDim2.new(0.5, 70, 0.48, 0),  size = UDim2.new(0, 10, 0, 6), rot = 20  },
+		makeLeaf{ name="L3", pos = UDim2.new(0.5, -10, 0.22, 0), size = UDim2.new(0, 10, 0, 6), rot = -10 },
+		makeLeaf{ name="Top",pos = UDim2.new(0.5, 0, -0.12, 0),    size = UDim2.new(0, 10, 0, 6), rot = 0   },
+	}
+
+	-- target sizes (adjusted for improved design)
+	local targetSizes = {
+		UDim2.new(0,190,0,100),
+		UDim2.new(0,160,0,88),
+		UDim2.new(0,130,0,70),
+		UDim2.new(0,120,0,86),
+	}
+
+	-- Sequential growth with nicer easing
+	for i, leaf in ipairs(leaves) do
+		leaf.Size = UDim2.new(0,10,0,6)
+		local ti = TweenInfo.new(1.1 + i*0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, math.clamp(i*0.02, 0, 0.2))
+		local tween = TweenService:Create(leaf, ti, {Size = targetSizes[i]})
+		delay(0.18 * i, function() pcall(function() tween:Play() end) end)
+	end
+
+	-- slow sway / living motion
+	local swayTime = 0
+	local heartbeatInterval = LOW_PERF and 1/30 or 1/60 -- seconds per tick
+	local heartbeatConn
+	heartbeatConn = RunService.Heartbeat:Connect(function(dt)
+		-- throttle when low perf
+		if LOW_PERF then
+			-- accumulate dt and only run occasionally
+			swayTime = swayTime + dt
+			if swayTime < heartbeatInterval then return end
+			-- keep swayTime small to avoid overflow
+			swayTime = 0
+		end
+
+		for i, leaf in ipairs(leaves) do
+			local t = tick()
+			local freq = 0.8 + i*0.16
+			local sway = math.sin(t * freq) * (5 + i*1.8)
+			local baseY = leaf:GetAttribute("BaseY")
+			if not baseY then
+				baseY = leaf.Position.Y.Offset
+				leaf:SetAttribute("BaseY", baseY)
+			end
+			local yOff = math.sin(t * (1.05 + i*0.18)) * (2 + i)
+			leaf.Rotation = (i%2==0 and 1 or -1) * sway
+			-- keep X same, adjust Y using base offset (works across screen sizes)
+			leaf.Position = UDim2.new(leaf.Position.X.Scale, leaf.Position.X.Offset, leaf.Position.Y.Scale, baseY + yOff + (i==4 and -24 or 0))
+		end
+	end)
+
+	-- subtle pot pulse
+	local pulse = new("ImageLabel", {
+		Name = "Pulse",
+		Size = UDim2.new(1.4,0,1.6,0),
+		Position = UDim2.new(0.5,0,0.5,0),
+		AnchorPoint = Vector2.new(0.5,0.5),
+		BackgroundTransparency = 1,
+		Image = "rbxassetid://7032318653",
+		ImageTransparency = 0.9,
+		Parent = pot
+	})
+	local pulseTween = TweenService:Create(pulse, TweenInfo.new(2.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {ImageTransparency = 0.95, Size = UDim2.new(1.6,0,1.8,0)})
+	pcall(function() pulseTween:Play() end)
+
+	-- particle system (UI bubbles/leaves floating up)
+	local particleFolder = new("Folder", {Parent = container, Name = "Particles"})
+	local function spawnParticle()
+		-- reduce particle intensity on low perf
+		if LOW_PERF and math.random() > 0.5 then return end
+
+		local size = (LOW_PERF and math.random(6,12)) or math.random(8,18)
+		local p = new("ImageLabel", {
+			Size = UDim2.new(0, size, 0, size),
+			Position = UDim2.new(0.5 + (math.random()-0.5)*0.8, 0, 1.12, 0),
+			AnchorPoint = Vector2.new(0.5,1),
+			BackgroundTransparency = 1,
+			Image = "", -- empty -> just coloured frame with round corners
+			Parent = particleFolder,
+		})
+		local corner = new("UICorner", {Parent = p, CornerRadius = UDim.new(1,0)})
+		local hue = 0.33 + math.random()*0.18
+		p.BackgroundColor3 = Color3.fromHSV(hue, 0.45, 0.95)
+		p.BackgroundTransparency = 0
+
+		local life = (LOW_PERF and (3 + math.random()*2)) or (3.5 + math.random()*3)
+		local rise = (LOW_PERF and math.random(120,200)) or math.random(160,320)
+		local endX = p.Position.X.Scale + (math.random()-0.5) * 0.28
+
+		local tweenGoal = {
+			Position = UDim2.new(endX, 0, 1.12, -rise),
+			Size = UDim2.new(0, size*1.6, 0, size*1.6),
+			BackgroundTransparency = 1,
+		}
+		local tw = TweenService:Create(p, TweenInfo.new(life, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), tweenGoal)
+		pcall(function() tw:Play() end)
+		delay(life + 0.12, function() p:Destroy() end)
+	end
+
+	-- spawn particles in coroutine
+	coroutine.wrap(function()
+		while screenGui and screenGui.Parent do
+			spawnParticle()
+			local waitTime = LOW_PERF and (0.32 + math.random()*0.6) or (0.18 + math.random()*0.45)
+			wait(waitTime)
+		end
+	end)()
+
+	-- decorative drifting leaves (slow, low-cost)
+	local decoFolder = new("Folder", {Parent = container, Name = "Deco"})
+	for i=1,(LOW_PERF and 3 or 6) do
+		local deco = new("ImageLabel", {
+			Size = UDim2.new(0, 64, 0, 38),
+			Position = UDim2.new(0.12 + math.random()*0.76, 0, 0.08 + math.random()*0.5, 0),
+			AnchorPoint = Vector2.new(0.5,0.5),
+			BackgroundTransparency = 1,
+			Image = LEAF_ASSET,
+			ImageTransparency = 0.68,
+			Rotation = math.random(-30,30),
+			Parent = decoFolder,
+		})
+		local driftTime = 10 + math.random()*14
+		local targetX = 0.12 + math.random()*0.76
+		local t = TweenService:Create(deco, TweenInfo.new(driftTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{Position = UDim2.new(targetX,0, deco.Position.Y.Scale, 0), Rotation = deco.Rotation + (math.random(-10,10))})
+		pcall(function() t:Play() end)
+	end
+
+	-- header text (polished)
+	local header = new("TextLabel", {
+		Name = "Header",
+		Size = UDim2.new(0.7, 0, 0, 36),
+		Position = UDim2.new(0.5,0,0.06,0),
+		AnchorPoint = Vector2.new(0.5,0),
+		BackgroundTransparency = 1,
+		Text = "Grow a Garden — Visual",
+		Font = Enum.Font.GothamBold,
+		TextColor3 = Color3.fromRGB(245,248,240),
+		TextScaled = true,
+		Parent = container,
+	})
+	-- header breathe
+	local headerTween = TweenService:Create(header, TweenInfo.new(2.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {TextTransparency = 0.05})
+	pcall(function() headerTween:Play() end)
+
+	-- small performance HUD (toggle info) - visible only in dev/test
+	local info = new("TextLabel", {
+		Name = "Info",
+		Size = UDim2.new(0,220,0,22),
+		Position = UDim2.new(0.98,0,0.98,0),
+		AnchorPoint = Vector2.new(1,1),
+		BackgroundTransparency = 1,
+		Text = ("LOW_PERF=%s"):format(tostring(LOW_PERF)),
+		Font = Enum.Font.Code,
+		TextSize = 16,
+		TextColor3 = Color3.fromRGB(200,200,200),
+		Parent = screenGui,
+	})
+
+	-- cleanup helper (call manually if you need to remove)
+	local function cleanup()
+		pcall(function()
+			if heartbeatConn then heartbeatConn:Disconnect() end
+			if screenGui and screenGui.Parent then screenGui:Destroy() end
+		end)
+	end
+
+	-- auto-clean on player leave
+	if player then
+		player.AncestryChanged:Connect(function()
+			if not player:IsDescendantOf(game) then
+				cleanup()
+			end
+		end)
+	end
+
+	-- expose a global for manual control in executor consoles (optional)
+	pcall(function()
+		_G.GAG_VISUAL = {
+			cleanup = cleanup,
+			setLowPerf = function(val)
+				LOW_PERF = not not val
+				info.Text = ("LOW_PERF=%s"):format(tostring(LOW_PERF))
+			end
+		}
+	end)
+
+	-- done
+end)
+
+if not success then
+	warn("[GAG] load failed:", err)
+end
